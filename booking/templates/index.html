@@ -1,0 +1,301 @@
+{% extends 'base.html' %}
+
+{% block title %}Book Slots - Cricket Booking{% endblock %}
+
+{% block content %}
+<div class="py-3">
+
+    <!-- Header -->
+    <div class="row align-items-center mb-5">
+        <div class="col-md-6">
+            <h1 class="fw-bold mb-2" style="font-size: 2.5rem;">
+                <i class="fas fa-calendar-check me-2" style="color: var(--primary);"></i> Book Your Slot
+            </h1>
+            <p class="text-muted mb-0 fs-5">Select your preferred date and time</p>
+        </div>
+        
+
+                 <!-- Proceed Button -->
+    <div class="text-center mt-5 mb-4">
+        <button id="proceed-payment" 
+                class="btn btn-primary btn-lg px-5 py-3 fw-bold"
+                disabled>
+            <i class="fas fa-credit-card me-2"></i> Proceed to Payment
+        </button>
+    </div>
+        <div class="col-md-6 text-md-end text-center mt-3 mt-md-0">
+            <div class="total-price mb-2" id="total-price">₹0</div>
+            <small class="text-muted" id="slot-count">(0 slots selected)</small>
+        </div>
+
+
+
+    </div>
+
+    <div class="row g-4">
+
+        <!-- Left: Date Picker + Selected Slots -->
+        <div class="col-lg-4">
+            <div class="card h-100">
+                <div class="card-header">
+                    <h5 class="mb-0">
+                        <i class="fas fa-calendar-alt me-2"></i> Select Date
+                    </h5>
+                </div>
+                <div class="card-body p-4">
+                    
+                    <div class="form-group">
+                        <label class="form-label">Pick a Date</label>
+                        <input type="date" 
+                               id="booking-date" 
+                               class="form-control"
+                               required>
+                    </div>
+
+                    <div class="mt-5">
+                        <h6 class="fw-bold mb-3">
+                            <i class="fas fa-check-circle me-2" style="color: var(--secondary);"></i> Selected Slots
+                        </h6>
+                        <div id="selected-slots-list" class="d-flex flex-wrap gap-2 mb-4 min-height-100"></div>
+                    </div>
+
+                    <!-- Price Summary -->
+                    <div class="price-summary mt-4">
+                        <div class="price-row">
+                            <span><i class="fas fa-tag me-2"></i> Rate per slot</span>
+                            <span class="fw-semibold">₹500 / hour</span>
+                        </div>
+                        <div class="price-row total">
+                            <span><i class="fas fa-calculator me-2"></i> Total Amount</span>
+                            <span id="total-amount">₹0</span>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: Time Slots Grid -->
+        <div class="col-lg-8">
+            <div class="card h-100">
+                <div class="card-header">
+                    <h5 class="mb-0">
+                        <i class="fas fa-clock me-2"></i> Available Time Slots
+                    </h5>
+                </div>
+                
+                <div class="card-body p-4">
+                    <div class="row g-3" id="slots-grid">
+                        {% for slot in slots %}
+                        <div class="col-6 col-sm-4 col-md-3 col-lg-3">
+                            <div class="slot-box"
+                                 data-slot-id="{{ slot.id }}"
+                                 data-price="500"
+                                 data-start="{{ slot.start_time|time:'H:i' }}"
+                                 data-end="{{ slot.end_time|time:'H:i' }}">
+                                <div class="fw-semibold">{{ slot.start_time|time:"H:i" }}</div>
+                                <div class="text-muted small">{{ slot.end_time|time:"H:i" }}</div>
+                            </div>
+                        </div>
+                        {% empty %}
+                        <div class="col-12 text-center py-5">
+                            <i class="fas fa-calendar-xmark fa-4x mb-3" style="color: var(--text-light); opacity: 0.5;"></i>
+                            <p class="lead text-muted">No slots available for this date</p>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+   
+
+</div>
+
+<!-- Hidden Form -->
+<form id="booking-form" method="post" action="{% url 'book' %}" style="display: none;">
+    {% csrf_token %}
+    <input type="hidden" name="date" id="form-date">
+    <input type="hidden" name="slots" id="form-slots">
+</form>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let selectedSlots = [];
+let bookedSlots = new Set();
+let blockedEmptySlots = new Set();
+
+document.addEventListener('DOMContentLoaded', () => {
+    const dateInput = document.getElementById('booking-date');
+    const totalPriceEl = document.getElementById('total-price');
+    const totalAmountEl = document.getElementById('total-amount');
+    const slotCountEl = document.getElementById('slot-count');
+    const selectedListEl = document.getElementById('selected-slots-list');
+    const payBtn = document.getElementById('proceed-payment');
+
+    // Set default date to today
+    const todayStr = new Date().toISOString().split('T')[0];
+    dateInput.min = todayStr;
+    if (!dateInput.value) dateInput.value = todayStr;
+
+    dateInput.addEventListener('change', loadBookedSlots);
+    loadBookedSlots(); // Initial load
+
+    // Slot Click Handler
+    document.querySelectorAll('.slot-box').forEach(slotEl => {
+        slotEl.addEventListener('click', () => {
+            const slotId = slotEl.dataset.slotId;
+            if (bookedSlots.has(slotId) || blockedEmptySlots.has(slotId)) return;
+
+            if (selectedSlots.includes(slotId)) {
+                selectedSlots = selectedSlots.filter(id => id !== slotId);
+                slotEl.classList.remove('slot-selected');
+            } else {
+                selectedSlots.push(slotId);
+                slotEl.classList.add('slot-selected');
+            }
+            updateUI();
+        });
+    });
+
+    // Proceed Payment
+    payBtn.addEventListener('click', () => {
+        if (selectedSlots.length === 0 || !dateInput.value) {
+            alert("Please select a date and at least one slot.");
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append('date', dateInput.value);
+        formData.append('slots', selectedSlots.join(','));
+
+        fetch("{% url 'book' %}", {
+            method: 'POST',
+            body: formData,
+            headers: { 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value }
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                const options = {
+                    key: data.key,
+                    amount: data.amount * 100,
+                    currency: 'INR',
+                    name: 'Cricket Booking',
+                    description: `Booking #${data.booking_id}`,
+                    order_id: data.order_id,
+                    handler: (response) => verifyPayment(data.order_id, response.razorpay_payment_id, response.razorpay_signature, data.booking_id),
+                    prefill: { name: '{{ user.get_full_name|default:user.username }}' },
+                    theme: { color: '#6366f1' }
+                };
+                new Razorpay(options).open();
+            } else {
+                alert(data.error || 'Failed to create order');
+            }
+        })
+        .catch(() => alert('Network error. Please try again.'));
+    });
+
+    function loadBookedSlots() {
+        const date = dateInput.value;
+        if (!date) return;
+
+        fetch(`/api/booked-slots/${date}/`)
+            .then(res => res.json())
+            .then(data => {
+                bookedSlots = new Set(data.booked_slots || []);
+                blockedEmptySlots = new Set(data.blocked_empty_slots || []);
+                refreshSlotUI();
+                updateUI();
+            })
+            .catch(() => {
+                bookedSlots = new Set();
+                blockedEmptySlots = new Set();
+                refreshSlotUI();
+                updateUI();
+            });
+    }
+
+    function refreshSlotUI() {
+        document.querySelectorAll('.slot-box').forEach(slotEl => {
+            const slotId = slotEl.dataset.slotId;
+            const slotContainer = slotEl.closest('.col-6, .col-sm-4, .col-md-3, .col-lg-3');
+            
+            if (bookedSlots.has(slotId) || blockedEmptySlots.has(slotId)) {
+                // Hide booked and blocked slots completely
+                if (slotContainer) {
+                    slotContainer.style.display = 'none';
+                }
+            } else {
+                // Show available slots
+                if (slotContainer) {
+                    slotContainer.style.display = '';
+                }
+                slotEl.classList.remove('slot-booked', 'slot-blocked');
+                slotEl.style.pointerEvents = 'auto';
+                slotEl.style.opacity = '1';
+            }
+        });
+    }
+
+    function updateUI() {
+        const total = selectedSlots.length * 500;
+
+        totalPriceEl.textContent = `₹${total}`;
+        totalAmountEl.textContent = `₹${total}`;
+        slotCountEl.textContent = `(${selectedSlots.length} slots selected)`;
+
+        // Selected Slots Chips
+        selectedListEl.innerHTML = '';
+        selectedSlots.forEach(slotId => {
+            const slotEl = document.querySelector(`.slot-box[data-slot-id="${slotId}"]`);
+            if (slotEl) {
+                const chip = document.createElement('div');
+                chip.className = 'badge bg-primary px-3 py-2 d-flex align-items-center gap-2';
+                chip.innerHTML = `
+                    ${slotEl.dataset.start} - ${slotEl.dataset.end}
+                    <i class="fas fa-times" style="cursor:pointer;" onclick="deselectSlot('${slotId}')"></i>
+                `;
+                selectedListEl.appendChild(chip);
+            }
+        });
+
+        payBtn.disabled = selectedSlots.length === 0;
+    }
+
+    window.deselectSlot = function(slotId) {
+        selectedSlots = selectedSlots.filter(id => id !== slotId);
+        const slotEl = document.querySelector(`.slot-box[data-slot-id="${slotId}"]`);
+        if (slotEl) {
+            slotEl.classList.remove('slot-selected');
+        }
+        updateUI();
+    };
+
+    function verifyPayment(order_id, payment_id, signature, booking_id) {
+        const formData = new FormData();
+        formData.append('razorpay_order_id', order_id);
+        formData.append('razorpay_payment_id', payment_id);
+        formData.append('razorpay_signature', signature);
+
+        fetch("{% url 'payment_success' %}", {
+            method: 'POST',
+            body: formData,
+            headers: { 'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value }
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                alert("🎉 Payment Successful! Your booking is confirmed.");
+                window.location.href = "{% url 'history' %}";
+            } else {
+                alert("Payment verification failed.");
+            }
+        });
+    }
+});
+</script>
+{% endblock %}
